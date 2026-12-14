@@ -10,8 +10,19 @@
 # 注释原写「dev_dependencies 之外的可升级依赖 <= 阈值视为可发布（默认 3）」，
 # 但脚本既没有阈值参数、也没有任何 exit code 判定——纯打印，门禁是空的。
 # 现在补上真实判定：
-#   可升级数 = `dart pub outdated` 表格里 Latest 列与 Current 列不同的包数
-#   （口径：pubspec.lock 锁定版本落后于 pub.dev 上最新版的包）。
+#   可升级数 = `dart pub outdated` 表格里 **Resolvable 列与 Current 列不同**的包数
+#   （口径：在当前依赖图里**真能解析到**的版本高于锁定版本的包——即应用层
+#   现在就能升到的包）。
+#   为什么不是「Latest 列」？（2026-12-14 判据修正，见下）
+#     Latest 是 pub.dev 上的绝对最新版，它忽略了本仓依赖图里的全部约束——
+#     包括 Flutter SDK 在 packages/flutter|flutter_test/pubspec.yaml 里对
+#     material_color_utilities / test_api 的**精确钉死**，以及父包（pdf→bidi、
+#     file_selector→cross_file 等）的上界。这些包「Latest≠Current」但
+#     **应用层无论如何都到不了**（除非升级 SDK 或等上游发版），把它们计入
+#     可升级数是**判据的假阳性**，也正是「阈值 7 而恰有 7 个假阳性 ⇒ 永远 0 缓冲、
+#     pub.dev 一发补丁版就翻红」的根因。
+#     Resolvable 已经把 SDK/父包约束算进去了：被钉死的包此列 == Current，
+#     自然不计入；而真正可推进的包此列 > Current，会被计入（不放过真漂移）。
 #   可升级数 > 阈值  → exit 1（不可发布）
 #   可升级数 <= 阈值 → exit 0（可发布）
 #   dart 不可用 / 输出不可解析 → exit 2（**不能把「查不了」判成通过**——本仓
@@ -100,10 +111,13 @@ echo ""
 #   dev_dependencies: all up-to-date.
 #   transitive dependencies:
 #   50 upgradable dependencies are locked (in pubspec.lock) to older versions.
-# 判定口径：**Latest 列（第 5 列）与 Current 列（第 2 列）不同 ⇒ 可升级**。
-# 注意三个坑：① 版本前导 `*` 必须剥掉；② 「Current/Upgradable」两列可能相同
-# 而 Latest 才是真最新版（archive: Current 4.0.9 / Upgradable 4.0.9 / Latest
-# 4.6.0 —— 只比前两列会漏掉它）；③ 脚注行与分段标题行不是数据行。
+# 判定口径：**Resolvable 列（第 4 列）与 Current 列（第 2 列）不同 ⇒ 可升级**。
+# 注意三个坑：① 版本前导 `*` 必须剥掉；② Latest 列（第 5 列）是 pub.dev 绝对
+# 最新版，**不能用它**——它无视本仓约束（SDK 钉死 / 父包上界），正是假阳性来源；
+# ③ 脚注行与分段标题行不是数据行。
+# Resolvable 语义（dart pub outdated 文档）：在**当前依赖图**下（计入所有包与
+# sdk 的约束，仅放松 pubspec.yaml 对本包自身的约束）能解析到的最高版本。被
+# SDK/父包钉死的包 Resolvable == Current，天然被排除。
 UPGRADABLE=0
 UPGRADABLE_NAMES=""
 SECTION=""
@@ -120,17 +134,18 @@ if [ -n "$OUTDATED_RAW" ]; then
     case "$line" in
       *" packages "*|"To update"*) continue ;;
     esac
-    # 数据行：至少 5 个字段，且第 2/5 字段形如版本号（可带 `*`）
+    # 数据行：至少 5 个字段，且第 2/4 字段形如版本号（可带 `*`）
     # shellcheck disable=SC2086
     set -- $line
     [ "$#" -ge 5 ] || continue
-    name="$1"; current="$2"; latest="$5"
-    case "$current" in \**) current="${current#\*}";; esac
-    case "$latest"   in \**) latest="${latest#\*}";;   esac
+    # 第 4 列即 Resolvable（第 5 列 Latest 只用于展示对比，不参与判定）。
+    name="$1"; current="$2"; resolvable="$4"
+    case "$current"    in \**) current="${current#\*}";;       esac
+    case "$resolvable" in \**) resolvable="${resolvable#\*}";; esac
     # 版本号形态校验：必须以数字开头（挡掉脚注里的英文词）
-    case "$current" in [0-9]*) ;; *) continue ;; esac
-    case "$latest"   in [0-9]*) ;; *) continue ;; esac
-    if [ "$current" != "$latest" ]; then
+    case "$current"    in [0-9]*) ;; *) continue ;; esac
+    case "$resolvable" in [0-9]*) ;; *) continue ;; esac
+    if [ "$current" != "$resolvable" ]; then
       UPGRADABLE=$((UPGRADABLE + 1))
       # 归属分段（direct/dev/transitive）一并打出来，便于发布评审
       case "$SECTION" in
@@ -139,22 +154,22 @@ if [ -n "$OUTDATED_RAW" ]; then
         *transitive*)  scope="transitive" ;;
         *)             scope="-" ;;
       esac
-      UPGRADABLE_NAMES="${UPGRADABLE_NAMES}${name} ${current}→${latest} (${scope}); "
+      UPGRADABLE_NAMES="${UPGRADABLE_NAMES}${name} ${current}→${resolvable} (${scope}); "
     fi
   done <<EOF
 $OUTDATED_RAW
 EOF
 fi
 
-# 交叉校验：dart 自报的「N upgradable dependencies are locked ...」若大于逐行
-# 计数，以较大者为准并在报告里说明（宁可误严，不可误松）。
-SELF_REPORTED="$(printf '%s\n' "$OUTDATED_RAW" | grep -oE '^[0-9]+ upgradable dependencies' | grep -oE '^[0-9]+' | tail -1)"
-if [ -n "$SELF_REPORTED" ] && [ "$SELF_REPORTED" -gt "$UPGRADABLE" ]; then
-  UPGRADABLE="$SELF_REPORTED"
-fi
+# 注意：这里**刻意不做**「dart 自报的 N upgradable dependencies」交叉校验。
+# 那行的 N 统计的是「Upgradable 列 ≠ Current」，即「在不放松任何约束的情况下
+# 就能 upgrade 的包数」——它与本脚本的判据（Resolvable ≠ Current）是两个不同
+# 的总体。旧实现取 max(逐行, 自报) 是「宁可误严」；但在 Resolvable 判据下，
+# 自报口径会把本已被正确排除的包（此刻多为 0）重新抬回去，反而破坏判定一致性。
+# 故删去——判据只认 Resolvable 列，单一事实来源。
 
 echo "=== [3/4] 阈值判定 ==="
-echo "可升级依赖数: ${UPGRADABLE}"
+echo "可升级依赖数: ${UPGRADABLE}（判据：Resolvable ≠ Current——当前依赖图里真能升到的包）"
 echo "阈值:         ${THRESHOLD}（--threshold 可改；含直接 + dev + 传递全部口径）"
 if [ -n "$UPGRADABLE_NAMES" ]; then
   echo "可升级清单:"

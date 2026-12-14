@@ -55,7 +55,7 @@ dependencies:
   flutter_secure_storage: ^11.0.0
   # 系统本地身份验证（批D1）：Windows Hello（人脸/指纹/PIN）快速解锁开屏；
   # Android BiometricPrompt 批D2 接入。官方插件（BSD-3）。
-  local_auth: ^3.0.0
+  local_auth: ^3.0.3
   pdf: ^3.13.1
   # MIT：基于 PDFium 的跨平台本地 PDF 读取与逐页渲染，供资料批注导入使用。
   # E-05 收口（2026-09-29）：升到 2.6.5（Dart 3.13+/Flutter 3.47+），
@@ -68,7 +68,7 @@ dependencies:
   # 3.0 破坏面（layoutStrategy 取代 layoutPages/margin、移除 maxScale/
   # minScale/calculateInitialZoom、PdfPageLayout 接口扩展）全部不触及。
   # PDF 导入为不受信输入面，跟进上游安全修复；兼容性经 analyze + 全量测试复验。
-  pdfrx: ^3.0.1
+  pdfrx: ^3.7.0
   # 0.4.0 需 Dart ^3.14——2026-11-14 随 Flutter 3.50.0 升级解锁（业主批准）。
   hotkey_manager: ^0.4.0
   # 与 pdfrx 的 PDFium 渲染引擎共用 image 4.x 依赖树。
@@ -94,7 +94,7 @@ dependencies:
   # 图片编解码（本地化适配 2026-08-15：PDF 导出 JPEG 压缩，原为传递依赖）
   image: ^4.12.0
   # WebDAV 本地优先同步：HTTP 客户端 + XML（PROPFIND 多状态响应解析）。
-  http: ^1.2.2
+  http: ^1.7.0
   xml: ^7.1.0
 
   # 0.7.0 需 Dart ^3.14——2026-11-14 随 Flutter 3.50.0 升级解锁（业主批准）；
